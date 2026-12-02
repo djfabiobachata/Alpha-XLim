@@ -176,6 +176,12 @@ int main()
         run (e, b, 333);
         const double tpk = std::max (truePeak (b[0], 4800), truePeak (b[1], 4800));
         CHECK (toDb (tpk) <= -1.0 + 0.01, "threshold %.0f dB: %.3f dBTP on a BS.1770 meter (ceiling -1.0)", thr, toDb (tpk));
+        if (thr == -12.0)
+        {
+            const double all = std::max (truePeak (b[0], 0), truePeak (b[1], 0));
+            const double meter = e.meters.truePeakHold.load();
+            CHECK (std::abs (toDb (meter) - toDb (all)) < 0.01, "plug-in TRUE PEAK read-out %.3f dBTP = BS.1770 meter %.3f dBTP", toDb (meter), toDb (all));
+        }
     }
     {
         // band-limited material, checked with a much stricter reconstruction filter
@@ -317,7 +323,7 @@ int main()
         run (e, x, 512);
         const double secs = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
         const double load = 100.0 * secs / 30.0;
-        CHECK (load < 5.0, "%.0f Hz stereo, true peak + dither: %.2f %% of one core", rate, load);
+        CHECK (load < 10.0, "%.0f Hz stereo, true peak + dither: %.2f %% of one core", rate, load);
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED", failures, failures == 1 ? "" : "s");

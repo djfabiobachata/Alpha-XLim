@@ -83,7 +83,7 @@ private:
     void paintBack (juce::Graphics&);
     juce::Rectangle<float> screen() const;
     std::array<float, points> gr {}, out {};
-    int write = 0;
+    int write = 0, quietPoints = 0;
     bool dirty = true;
     CachedLayer back;
 };

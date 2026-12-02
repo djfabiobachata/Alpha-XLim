@@ -60,6 +60,38 @@ MaximizerEngine::MaximizerEngine()
         for (auto& v : tpTaps[(size_t) p])
             v = (float) (v / sum);
     }
+    tpBound = 1.0f;
+    for (const auto& ph : tpTaps)
+    {
+        float s = 0.0f;
+        for (auto v : ph) s += std::abs (v);
+        tpBound = std::max (tpBound, s * 1.0001f);
+    }
+}
+
+namespace
+{
+// ITU-R BS.1770-4 annex 2 true-peak meter filter (4x, 48 taps), used for the output read-out
+constexpr float ituTaps[4][12] = {
+    { 0.0017089843750f, 0.0109863281250f, -0.0196533203125f, 0.0332031250000f, -0.0594482421875f, 0.1373291015625f, 0.9721679687500f, -0.1022949218750f, 0.0476074218750f, -0.0266113281250f, 0.0148925781250f, -0.0083007812500f },
+    { -0.0291748046875f, 0.0292968750000f, -0.0517578125000f, 0.0891113281250f, -0.1665039062500f, 0.4650878906250f, 0.7797851562500f, -0.2003173828125f, 0.1015625000000f, -0.0582275390625f, 0.0330810546875f, -0.0189208984375f },
+    { -0.0189208984375f, 0.0330810546875f, -0.0582275390625f, 0.1015625000000f, -0.2003173828125f, 0.7797851562500f, 0.4650878906250f, -0.1665039062500f, 0.0891113281250f, -0.0517578125000f, 0.0292968750000f, -0.0291748046875f },
+    { -0.0083007812500f, 0.0148925781250f, -0.0266113281250f, 0.0476074218750f, -0.1022949218750f, 0.9721679687500f, 0.1373291015625f, -0.0594482421875f, 0.0332031250000f, -0.0196533203125f, 0.0109863281250f, 0.0017089843750f } };
+} // namespace
+
+float MaximizerEngine::meterTruePeak (const std::vector<float>& h, int pos) const noexcept
+{
+    // newest 12 samples, newest first: h[pos + H - k]
+    const float* newest = h.data() + pos + 2 * tpHalf;
+    float peak = 0.0f;
+    for (int p = 0; p < 4; ++p)
+    {
+        float acc = 0.0f;
+        for (int k = 0; k < 12; ++k)
+            acc += ituTaps[p][k] * newest[-k];
+        peak = std::max (peak, std::abs (acc));
+    }
+    return peak;
 }
 
 void MaximizerEngine::prepare (double sampleRate, int numChannels)
@@ -150,7 +182,7 @@ void MaximizerEngine::applySettings() noexcept
 
 float MaximizerEngine::detectPeak (const std::vector<float>& h, int pos) const noexcept
 {
-    // h[pos + 1 .. pos + 2*tpHalf] holds the last 16 samples, oldest first.
+    // h[pos + 1 .. pos + 2*tpHalf] holds the last 32 samples, oldest first.
     const float* w = h.data() + pos + 1;
     float peak = std::abs (w[tpHalf - 1]);
     for (int p = 1; p < tpPhases; ++p)
@@ -214,8 +246,17 @@ void MaximizerEngine::process (float* const* io, int nChannels, int numSamples) 
             ch.history[(size_t) ch.histPos] = u;
             ch.history[(size_t) (ch.histPos + H)] = u;
             // window = history[histPos + 1 .. histPos + H]
-            det[c] = tp ? detectPeak (ch.history, ch.histPos)
-                        : std::abs (ch.history[(size_t) (ch.histPos + tpHalf)]);
+            const float centre = std::abs (ch.history[(size_t) (ch.histPos + tpHalf)]);
+            if (tp)
+            {
+                // cheap bound first: if no interpolated value can reach the target, skip the 8x filter
+                const float* w = ch.history.data() + ch.histPos + 1;
+                float wmax = 0.0f;
+                for (int i = 0; i < H; ++i) wmax = std::max (wmax, std::abs (w[i]));
+                det[c] = wmax * tpBound <= target ? centre : detectPeak (ch.history, ch.histPos);
+            }
+            else
+                det[c] = centre;
             maxDet = std::max (maxDet, det[c]);
         }
 
@@ -281,7 +322,7 @@ void MaximizerEngine::process (float* const* io, int nChannels, int numSamples) 
             ch.outPos = (ch.outPos + 1) % H;
             ch.outHist[(size_t) ch.outPos] = out;
             ch.outHist[(size_t) (ch.outPos + H)] = out;
-            const float otp = detectPeak (ch.outHist, ch.outPos);
+            const float otp = meterTruePeak (ch.outHist, ch.outPos);
             accTp = std::max (accTp, otp);
         }
 

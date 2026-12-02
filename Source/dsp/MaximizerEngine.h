@@ -170,6 +170,7 @@ private:
     };
 
     float detectPeak (const std::vector<float>& h, int newestPos) const noexcept;
+    float meterTruePeak (const std::vector<float>& h, int newestPos) const noexcept;
     void applySettings() noexcept;
 
     double fs = 48000.0;
@@ -185,6 +186,7 @@ private:
     double relCoef = 0.0, fastCoef = 0.0, slowCoef = 0.0, avgCoef = 0.0;
 
     std::array<std::array<float, 2 * tpHalf>, tpPhases> tpTaps {};
+    float tpBound = 2.0f;   // max over phases of sum |taps|: |interpolated| <= tpBound * max |window|
     std::array<Channel, maxChannels> chans;
 
     LoudnessMeter loudness;

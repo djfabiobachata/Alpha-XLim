@@ -293,7 +293,10 @@ void Scope::push (float grDb, float outLinear)
     gr[(size_t) write] = grDb;
     out[(size_t) write] = outLinear;
     write = (write + 1) % points;
-    dirty = true;
+    // silence (e.g. transport stopped): once the whole display shows silence, stop repainting
+    quietPoints = (grDb < 0.01f && outLinear < 1.0e-5f) ? quietPoints + 1 : 0;
+    if (quietPoints <= points)
+        dirty = true;
 }
 
 void Scope::commit()
@@ -372,15 +375,14 @@ void Scope::paint (Graphics& g)
         Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (s.toNearestInt());
 
-        // two history points per drawn vertex (max of the pair): half the path edges, same look
-        constexpr int step = 2;
+        // three history points per drawn vertex (max of them): fewer path edges, same look
+        constexpr int step = 3;
         const int n = points / step;
         const float dxs = w / (float) (n - 1);
-        Path outFill, grFill, grLine;
-        outFill.preallocateSpace (3 * n + 12);
+        Path outLine, grFill, grLine;
+        outLine.preallocateSpace (3 * n + 6);
         grFill.preallocateSpace (3 * n + 12);
         grLine.preallocateSpace (3 * n + 6);
-        outFill.startNewSubPath (x0, top + h);
         grFill.startNewSubPath (x0, top);
         for (int i = 0; i < n; ++i)
         {
@@ -392,18 +394,18 @@ void Scope::paint (Graphics& g)
                 r = jmax (r, gr[(size_t) idx]);
             }
             const float x = x0 + dxs * (float) i;
-            outFill.lineTo (x, top + h * (-gainToDb (o, -36.0f) / 36.0f));
+            const float yo = top + h * (-gainToDb (o, -36.0f) / 36.0f);
+            if (i == 0) outLine.startNewSubPath (x, yo); else outLine.lineTo (x, yo);
             const float yg = top + h * jlimit (0.0f, 1.0f, r / 36.0f);
             grFill.lineTo (x, yg);
             if (i == 0) grLine.startNewSubPath (x, yg); else grLine.lineTo (x, yg);
         }
-        outFill.lineTo (x0 + w, top + h);
-        outFill.closeSubPath();
         grFill.lineTo (x0 + w, top);
         grFill.closeSubPath();
 
-        g.setColour (colours::cream.withAlpha (0.22f));
-        g.fillPath (outFill);
+        // output level: a thin line (a filled area would blend most of the screen every frame)
+        g.setColour (colours::cream.withAlpha (0.6f));
+        g.strokePath (outLine, PathStrokeType (1.2f, PathStrokeType::mitered, PathStrokeType::butt));
         g.setColour (colours::amber.withAlpha (0.42f));
         g.fillPath (grFill);
         g.setColour (colours::amberHot);

@@ -57,53 +57,7 @@ public:
         feedAudio();
 
         if (ticks == 149 && args.contains ("--paintbench"))
-        {
-            for (float scale : { 1.0f, 2.0f })
-            {
-                // full repaint (window opened / resized)
-                editor->createComponentSnapshot (editor->getLocalBounds(), true, scale);
-                auto t0 = juce::Time::getMillisecondCounterHiRes();
-                for (int i = 0; i < 20; ++i)
-                    editor->createComponentSnapshot (editor->getLocalBounds(), true, scale);
-                auto t1 = juce::Time::getMillisecondCounterHiRes();
-                std::printf ("full editor paint @%.0fx: %.2f ms\n", scale, (t1 - t0) / 20.0);
-
-                // one meter frame: everything that a 50 Hz refresh repaints while audio plays
-                const juce::Rectangle<int> areas[] = {
-                    { 464, 122, 210, 150 },   // needle
-                    { 716, 130, 248, 224 },   // scope screen
-                    { 702, 420, 130, 136 },   // LED meters
-                };
-                const float uiScale = (float) editor->getWidth() / 1000.0f;
-                auto t2 = juce::Time::getMillisecondCounterHiRes();
-                const int frames = 100;
-                for (int f = 0; f < frames; ++f)
-                {
-                    feedAudio();
-                    editor->tickForTesting();
-                    for (auto a : areas)
-                        editor->createComponentSnapshot ((a.toFloat() * uiScale).toNearestInt(), true, scale);
-                }
-                auto t3 = juce::Time::getMillisecondCounterHiRes();
-                const double perFrame = (t3 - t2) / frames;
-                std::printf ("meter frame (audio + timer + repaint) @%.0fx: %.3f ms -> %.1f %% of one core at 50 fps\n",
-                             scale, perFrame, perFrame * 50.0 / 10.0);
-                const char* names[] = { "needle", "scope", "leds" };
-                for (int a = 0; a < 3; ++a)
-                {
-                    auto r = (areas[a].toFloat() * uiScale).toNearestInt();
-                    auto ta = juce::Time::getMillisecondCounterHiRes();
-                    for (int f = 0; f < 50; ++f)
-                        editor->createComponentSnapshot (r, true, scale);
-                    std::printf ("   %-7s %.3f ms\n", names[a], (juce::Time::getMillisecondCounterHiRes() - ta) / 50.0);
-                }
-                {
-                    auto ta = juce::Time::getMillisecondCounterHiRes();
-                    for (int f = 0; f < 50; ++f) { feedAudio(); }
-                    std::printf ("   audio   %.3f ms (2 x 480 samples)\n", (juce::Time::getMillisecondCounterHiRes() - ta) / 50.0);
-                }
-            }
-        }
+            paintBenchmark();
 
         if (++ticks == 150)
         {
@@ -116,6 +70,62 @@ public:
             os.flush();
             quit();
         }
+    }
+
+    /** Paints into pre-allocated software images, so the numbers show the drawing work of
+        the editor itself (no GPU read-back or image allocation, same method on every OS). */
+    double timePaint (juce::Rectangle<int> area, float scale, int repeats)
+    {
+        juce::Image img (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) area.getWidth() * scale)),
+                         juce::jmax (1, juce::roundToInt ((float) area.getHeight() * scale)), true, juce::SoftwareImageType());
+        auto once = [&] {
+            juce::Graphics g (img);
+            g.addTransform (juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY()).scaled (scale));
+            g.reduceClipRegion (area);
+            editor->paintEntireComponent (g, false);
+        };
+        once();   // warm-up: builds the cached layers for this scale
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < repeats; ++i)
+            once();
+        return (juce::Time::getMillisecondCounterHiRes() - t0) / repeats;
+    }
+
+    void paintBenchmark()
+    {
+        const float uiScale = (float) editor->getWidth() / 1000.0f;
+        struct Area { const char* name; juce::Rectangle<int> r; };
+        const Area areas[] = {
+            { "needle meter", { 464, 122, 210, 150 } },
+            { "history",      { 706, 120, 268, 244 } },
+            { "LED meters",   { 702, 420, 130, 136 } },
+            { "atten LCD",    { 482, 282, 174, 44 } },
+        };
+        for (float scale : { 1.0f, 2.0f })
+        {
+            std::printf ("== display scale %.0fx\n", scale);
+            std::printf ("full editor paint (open / resize): %.2f ms\n", timePaint (editor->getLocalBounds(), scale, 10));
+            double sum = 0.0;
+            for (auto& a : areas)
+            {
+                const double t = timePaint ((a.r.toFloat() * uiScale).toNearestInt(), scale, 100);
+                sum += t;
+                std::printf ("   %-13s %.3f ms\n", a.name, t);
+            }
+            // timer callback cost (reading meters, ballistics, text)
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 200; ++i)
+                editor->tickForTesting();
+            const double tick = (juce::Time::getMillisecondCounterHiRes() - t0) / 200.0;
+            std::printf ("   %-13s %.3f ms\n", "timer logic", tick);
+            const double frame = sum + tick;
+            std::printf ("one meter frame (all meters moving): %.3f ms -> %.1f %% of one core at 50 fps\n",
+                         frame, frame * 50.0 / 10.0);
+        }
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 50; ++i) feedAudio();
+        std::printf ("audio: %.3f ms per 20 ms of stereo audio (%.1f %% of one core, incl. test signal)\n",
+                     (juce::Time::getMillisecondCounterHiRes() - t0) / 50.0, (juce::Time::getMillisecondCounterHiRes() - t0) / 50.0 * 5.0);
     }
 
     void shutdown() override
