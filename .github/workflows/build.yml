@@ -1,0 +1,205 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # ---------------------------------------------------------------------------
+  macos:
+    name: macOS (Universal)
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G "Unix Makefiles" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DXLIM_BUILD_SNAPSHOT=ON
+
+      - name: Build
+        run: cmake --build build --parallel 4 --target AlphaXLim_VST3 AlphaXLim_AU xlim_engine_tests xlim_snapshot
+
+      - name: Test - DSP engine
+        run: |
+          lipo -info build/xlim_engine_tests || true
+          ./build/xlim_engine_tests
+
+      - name: Test - UI snapshot and paint benchmark
+        run: |
+          mkdir -p shots
+          SNAP="build/xlim_snapshot_artefacts/Release/xlim_snapshot.app/Contents/MacOS/xlim_snapshot"
+          (cd shots && "../$SNAP" alpha-xlim-1x.png 1 3 --paintbench | tee paint-benchmark.txt)
+          (cd shots && "../$SNAP" alpha-xlim-2x.png 2 3)
+          ls -la shots
+
+      - name: Publish screenshots to the ci-screenshots-macos branch
+        if: github.event_name == 'push'
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          mkdir -p /tmp/shots && cp shots/* /tmp/shots/
+          git checkout --orphan ci-shots-tmp
+          git rm -rfq . > /dev/null
+          mkdir -p macos && cp /tmp/shots/* macos/
+          git add macos && git commit -qm "Screenshots macOS ${GITHUB_SHA::7}"
+          git push -f origin ci-shots-tmp:ci-screenshots-macos
+          git checkout -qf "$GITHUB_SHA"
+
+      - name: Sign (ad-hoc) and check the bundles
+        run: |
+          OUT="build/AlphaXLim_artefacts/Release"
+          for b in "$OUT/VST3/Alpha XLim.vst3" "$OUT/AU/Alpha XLim.component"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --verbose "$b"
+            lipo -info "$b/Contents/MacOS/Alpha XLim"
+          done
+
+      - name: Validate Audio Unit (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components ~/Library/Audio/Plug-Ins/VST3
+          cp -R "build/AlphaXLim_artefacts/Release/AU/Alpha XLim.component" ~/Library/Audio/Plug-Ins/Components/
+          cp -R "build/AlphaXLim_artefacts/Release/VST3/Alpha XLim.vst3" ~/Library/Audio/Plug-Ins/VST3/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -strict -v aufx XLim Alfa
+
+      - name: Validate VST3 + AU (pluginval)
+        run: |
+          curl -sSL --fail -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          PV="pluginval.app/Contents/MacOS/pluginval"
+          "$PV" --strictness-level 5 --timeout-ms 600000 --validate-in-process --output-dir pluginval-logs \
+                --validate ~/Library/Audio/Plug-Ins/VST3/"Alpha XLim.vst3"
+          "$PV" --strictness-level 5 --timeout-ms 600000 --validate-in-process --output-dir pluginval-logs \
+                --validate ~/Library/Audio/Plug-Ins/Components/"Alpha XLim.component"
+
+      - name: Package
+        run: |
+          VERSION=$(grep -m1 -E "project \(AlphaXLim VERSION" CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
+          bash installer/macos/make_pkg.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alpha-xlim-macos
+          path: dist/*
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-macos
+          path: |
+            shots
+            pluginval-logs
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  windows:
+    name: Windows (x64)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DXLIM_BUILD_SNAPSHOT=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4 --target AlphaXLim_VST3 xlim_engine_tests xlim_snapshot
+
+      - name: Test - DSP engine
+        run: build\Release\xlim_engine_tests.exe
+
+      - name: Test - UI snapshot and paint benchmark
+        shell: bash
+        run: |
+          mkdir -p shots
+          SNAP="build/xlim_snapshot_artefacts/Release/xlim_snapshot.exe"
+          (cd shots && "../$SNAP" alpha-xlim-1x.png 1 3 --paintbench | tee paint-benchmark.txt)
+          (cd shots && "../$SNAP" alpha-xlim-2x.png 2 3)
+          ls -la shots
+
+      - name: Publish screenshots to the ci-screenshots-windows branch
+        if: github.event_name == 'push'
+        continue-on-error: true
+        shell: bash
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          mkdir -p /tmp/shots && cp shots/* /tmp/shots/
+          git checkout --orphan ci-shots-tmp
+          git rm -rfq . > /dev/null
+          mkdir -p windows && cp /tmp/shots/* windows/
+          git add windows && git commit -qm "Screenshots Windows ${GITHUB_SHA::7}"
+          git push -f origin ci-shots-tmp:ci-screenshots-windows
+          git checkout -qf "$GITHUB_SHA"
+
+      - name: Validate VST3 (pluginval)
+        shell: bash
+        run: |
+          curl -sSL --fail -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y pluginval.zip > /dev/null
+          ./pluginval.exe --strictness-level 5 --timeout-ms 600000 --validate-in-process --output-dir pluginval-logs \
+            --validate "build/AlphaXLim_artefacts/Release/VST3/Alpha XLim.vst3"
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project \(AlphaXLim VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          ./installer/windows/package.ps1 -Version $version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alpha-xlim-windows
+          path: dist/*
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-windows
+          path: |
+            shots
+            pluginval-logs
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  release:
+    name: GitHub Release
+    # every green build of main publishes (or refreshes) the release of the version
+    # written in CMakeLists.txt; pushing a v* tag works as well
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [ macos, windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        run: echo "version=$(grep -oP 'project \(AlphaXLim VERSION \K[0-9.]+' CMakeLists.txt)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          pattern: alpha-xlim-*
+          merge-multiple: true
+
+      - name: List files
+        run: ls -la release
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Alpha XLim ${{ steps.ver.outputs.version }}
+          body_path: docs/RELEASE_NOTES.md
+          make_latest: true
+          overwrite_files: true

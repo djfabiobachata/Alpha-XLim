@@ -1,0 +1,9 @@
+build/
+build-*/
+dist/
+shots/
+pluginval-logs/
+*.png.tmp
+.DS_Store
+.vscode/
+.idea/
