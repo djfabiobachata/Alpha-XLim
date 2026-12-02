@@ -7,6 +7,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cmath>
+#include <cstring>
 #include <random>
 
 class SnapshotApp final : public juce::JUCEApplication, private juce::Timer
@@ -109,7 +110,8 @@ public:
             for (auto& a : areas)
             {
                 const double t = timePaint ((a.r.toFloat() * uiScale).toNearestInt(), scale, 100);
-                sum += t;
+                // the history graph is redrawn on every second frame (25 fps)
+                sum += std::strcmp (a.name, "history") == 0 ? t * 0.5 : t;
                 std::printf ("   %-13s %.3f ms\n", a.name, t);
             }
             // timer callback cost (reading meters, ballistics, text)
@@ -119,7 +121,7 @@ public:
             const double tick = (juce::Time::getMillisecondCounterHiRes() - t0) / 200.0;
             std::printf ("   %-13s %.3f ms\n", "timer logic", tick);
             const double frame = sum + tick;
-            std::printf ("one meter frame (all meters moving): %.3f ms -> %.1f %% of one core at 50 fps\n",
+            std::printf ("average meter frame (all meters moving): %.3f ms -> %.1f %% of one core at 50 fps\n",
                          frame, frame * 50.0 / 10.0);
         }
         const auto t0 = juce::Time::getMillisecondCounterHiRes();

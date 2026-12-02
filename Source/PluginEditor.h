@@ -97,6 +97,7 @@ private:
     // meter state
     uint32_t historyRead = 0;
     int tick = 0;
+    uint32_t frame = 0;
     float attenMax = 0.0f;
     int lastLatency = -1;
     double lastRate = 0.0;

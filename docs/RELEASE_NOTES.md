@@ -9,6 +9,11 @@ On Windows, if SmartScreen appears, click **More info → Run anyway**.
 
 After installing, rescan plug-ins in your DAW or video editor (FL Studio: Options → Manage plugins → Find more plugins). See the README for every host.
 
+### 1.0.1
+- Lighter interface: the history graph redraws at a steady 25 fps, the output true-peak read-out uses the
+  BS.1770 meter filter (now it matches a standard true-peak meter exactly), less CPU in true-peak mode
+- The history display stops redrawing when it only shows silence (transport stopped)
+
 ### 1.0.0
 - Brickwall limiter with 1.5 ms look-ahead, Threshold + Out Ceiling workflow
 - Program-adaptive auto release, or a fixed release from 1 ms to 1 s

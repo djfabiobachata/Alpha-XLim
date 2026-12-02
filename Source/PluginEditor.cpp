@@ -512,7 +512,10 @@ void AlphaXLimEditor::timerCallback()
         scope.push (m.historyGr[i].load (std::memory_order_relaxed), m.historyOut[i].load (std::memory_order_relaxed));
         ++historyRead;
     }
-    scope.commit();
+    // the history graph scrolls at a steady 25 fps (it is the largest animated area);
+    // needle and LEDs keep 50 fps
+    if ((++frame & 1) == 0)
+        scope.commit();
 
     // text read-outs at 10 Hz (readable, and cheap)
     if (tick++ % 5 == 0)
