@@ -1,0 +1,17 @@
+== display scale 1x
+full editor paint (open / resize): 3.48 ms
+   needle meter  0.053 ms
+   history       0.302 ms
+   LED meters    0.055 ms
+   atten LCD     0.038 ms
+   timer logic   0.002 ms
+average meter frame (all meters moving): 0.300 ms -> 1.5 % of one core at 50 fps
+== display scale 2x
+full editor paint (open / resize): 9.32 ms
+   needle meter  0.156 ms
+   history       0.581 ms
+   LED meters    0.081 ms
+   atten LCD     0.078 ms
+   timer logic   0.001 ms
+average meter frame (all meters moving): 0.606 ms -> 3.0 % of one core at 50 fps
+audio: 0.249 ms per 20 ms of stereo audio (1.2 % of one core, incl. test signal)
