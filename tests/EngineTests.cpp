@@ -2,6 +2,8 @@
 #include "MaximizerEngine.h"
 
 #include <chrono>
+#include <functional>
+#include <limits>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -132,6 +134,48 @@ static Buffer makeMusic (double fs, double seconds, unsigned seed = 7)
     }
     return b;
 }
+
+// ---- recovery from NaN / Inf ------------------------------------------------------------
+// 3 s of sine; at 1.5 s one bad block (NaN / Inf / huge) and/or a poisoned engine state.
+// Returns the output peak in the last second; -1 if a non-finite value reached the output.
+static double poisonRun (double fs, int block, bool poisonInput, std::function<void (MaximizerEngine&)> poisonState)
+{
+    MaximizerEngine e;
+    Settings s; s.thresholdDb = -6; s.ceilingDb = -1; s.truePeak = true; s.autoRelease = true;
+    e.setSettings (s);
+    e.prepare (fs, 2);
+    const int total = (int) (fs * 3.0), poisonAt = ((int) (fs * 1.5) / block) * block;
+    Buffer b (2, std::vector<float> ((size_t) total));
+    for (int i = 0; i < total; ++i)
+        b[0][(size_t) i] = b[1][(size_t) i] = 0.5f * (float) std::sin (6.283185307 * 220.0 * i / fs);
+    if (poisonInput)
+        for (int c = 0; c < 2; ++c)
+        {
+            b[(size_t) c][(size_t) poisonAt]     = std::numeric_limits<float>::quiet_NaN();
+            b[(size_t) c][(size_t) poisonAt + 1] = std::numeric_limits<float>::infinity();
+            b[(size_t) c][(size_t) poisonAt + 2] = -std::numeric_limits<float>::infinity();
+            b[(size_t) c][(size_t) poisonAt + 3] = 1.0e30f;
+        }
+    std::vector<float*> ptr (2);
+    double peak = 0.0;
+    bool finite = true;
+    for (int pos = 0; pos < total; pos += block)
+    {
+        const int len = std::min (block, total - pos);
+        if (pos == poisonAt && poisonState) poisonState (e);
+        for (int c = 0; c < 2; ++c) ptr[(size_t) c] = b[(size_t) c].data() + pos;
+        e.process (ptr.data(), 2, len);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < len; ++i)
+            {
+                const float v = ptr[(size_t) c][i];
+                if (! std::isfinite (v)) finite = false;
+                else if (pos + i >= (int) (fs * 2.0)) peak = std::max (peak, (double) std::abs (v));
+            }
+    }
+    return finite ? peak : -1.0;
+}
+
 
 int main()
 {
@@ -327,5 +371,23 @@ int main()
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED", failures, failures == 1 ? "" : "s");
+    std::printf ("== Recovery from NaN / Inf (the plug-in must not stay silent)\n");
+    {
+        const double fs = 48000.0;
+        for (int block : { 64, 512 })
+        {
+            const double clean = poisonRun (fs, block, false, {});
+            const double bad = poisonRun (fs, block, true, {});
+            CHECK (bad >= 0.0, "output stays finite after a NaN/Inf input block (block %d)", block);
+            CHECK (bad > 0.0 && std::abs (toDb (bad) - toDb (clean)) < 1.0,
+                   "level back to normal after a NaN/Inf input block (block %d: %.4f, clean run %.4f)", block, bad, clean);
+        }
+        const double clean = poisonRun (fs, 256, false, {});
+        const double bad = poisonRun (fs, 256, false, [] (MaximizerEngine& e) { e.debugPoisonForTests(); });
+        CHECK (bad >= 0.0, "output stays finite with an infinite release envelope");
+        CHECK (bad > 0.0 && std::abs (toDb (bad) - toDb (clean)) < 1.0,
+               "level back to normal after an infinite release envelope (%.4f, clean run %.4f)", bad, clean);
+    }
+
     return failures == 0 ? 0 : 1;
 }

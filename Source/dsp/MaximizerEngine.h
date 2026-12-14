@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "Dither.h"
@@ -75,6 +76,12 @@ public:
 
     MeterState meters;
     void resetLoudness() noexcept { resetLoudnessFlag.store (true); }
+
+    /** How many times the engine had to recover from a NaN / Inf (tests, diagnostics). */
+    int getRecoveries() const noexcept { return recoveries; }
+
+    /** Tests only: an infinite release envelope, as a numerical accident would leave. */
+    void debugPoisonForTests() noexcept { for (auto& ch : chans) ch.envDb = std::numeric_limits<double>::infinity(); }
 
 private:
     struct Ramp
@@ -153,6 +160,8 @@ private:
             return (float) (sum / (double) len);
         }
     };
+
+    int recoveries = 0;
 
     struct Channel
     {

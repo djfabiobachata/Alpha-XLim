@@ -1,5 +1,6 @@
 // Alpha XLim - look-ahead brickwall peak maximizer engine.
 #include "MaximizerEngine.h"
+#include "AlphaSafety.h"
 
 #include <algorithm>
 #include <cmath>
@@ -237,7 +238,7 @@ void MaximizerEngine::process (float* const* io, int nChannels, int numSamples) 
         {
             auto& ch = chans[(size_t) c];
             float x = io[c][n];
-            if (! std::isfinite (x)) x = 0.0f;
+            x = alpha_safety::sanitize (x);   // NaN -> 0, Inf / absurd values clamped
             io[c][n] = x;
             if (c < 2) accIn[(size_t) c] = std::max (accIn[(size_t) c], std::abs (x));
 
@@ -341,6 +342,20 @@ void MaximizerEngine::process (float* const* io, int nChannels, int numSamples) 
             meters.historyWrite.store (w + 1, std::memory_order_release);
             histGr = histOut = 0.0f;
         }
+    }
+
+    // self-healing: a NaN / Inf in the release envelope gives a gain of exp(-inf) = 0, i.e. a valid
+    // looking but silent output that would last until the plug-in is re-inserted. Reset instead.
+    bool healthy = alpha_safety::isClean (io, nc, numSamples);
+    for (int c = 0; c < nc && healthy; ++c)
+        healthy = alpha_safety::isFinite (chans[(size_t) c].envDb) && alpha_safety::isFinite (chans[(size_t) c].avgDb);
+    if (! healthy)
+    {
+        for (int c = 0; c < nc; ++c)
+            std::fill (io[c], io[c] + numSamples, 0.0f);
+        reset();
+        loudness.reset();
+        ++recoveries;
     }
 
     // mono input: show it on both meter sides
