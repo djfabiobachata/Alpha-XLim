@@ -9,6 +9,9 @@ On Windows, if SmartScreen appears, click **More info → Run anyway**.
 
 After installing, rescan plug-ins in your DAW or video editor (FL Studio: Options → Manage plugins → Find more plugins). See the README for every host.
 
+### 1.0.2
+- **Fixed: the plug-in could stop working after a while.** After some minutes of use it could go silent (or stop processing) until it was removed from the track and inserted again. The cause was an invalid value (NaN / Inf, for example from the host or another plug-in) getting stuck inside the processing. Invalid input is now cleaned, and if anything goes wrong inside, the plug-in resets itself within one audio block and keeps working.
+
 ### 1.0.1
 - Lighter interface: the history graph redraws at a steady 25 fps, the output true-peak read-out uses the
   BS.1770 meter filter (now it matches a standard true-peak meter exactly), less CPU in true-peak mode
